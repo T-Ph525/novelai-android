@@ -4,3 +4,6 @@ build/
 app/build/
 local.properties
 *.iml
+*.jks
+*.keystore
+*.p12

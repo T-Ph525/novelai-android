@@ -4,6 +4,16 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+val releaseKeystore = providers.environmentVariable("ANDROID_RELEASE_KEYSTORE_FILE")
+val releaseStorePassword = providers.environmentVariable("ANDROID_RELEASE_STORE_PASSWORD")
+val releaseKeyAlias = providers.environmentVariable("ANDROID_RELEASE_KEY_ALIAS")
+val releaseKeyPassword = providers.environmentVariable("ANDROID_RELEASE_KEY_PASSWORD")
+val releaseSigning = listOf(releaseKeystore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+    .map { it.orNull?.takeIf(String::isNotBlank) }
+require(releaseSigning.all { it == null } || releaseSigning.all { it != null }) {
+    "Set all four Android release signing variables together."
+}
+
 android {
     namespace = "com.mrcuddle.novelai"
     compileSdk = 35
@@ -12,8 +22,8 @@ android {
         applicationId = "com.mrcuddle.novelai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.1"
+        versionCode = 3
+        versionName = "2.0.2"
     }
 
     compileOptions {
@@ -25,10 +35,22 @@ android {
         compose = true
     }
 
+    signingConfigs {
+        if (releaseSigning.all { it != null }) {
+            create("release") {
+                storeFile = file(releaseKeystore.get())
+                storePassword = releaseStorePassword.get()
+                keyAlias = releaseKeyAlias.get()
+                keyPassword = releaseKeyPassword.get()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            isShrinkResources = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
@@ -46,11 +68,8 @@ kotlin {
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
+    implementation("androidx.compose.foundation:foundation-layout:1.7.8")
     implementation("androidx.compose.ui:ui:1.7.8")
-    implementation("androidx.compose.ui:ui-tooling-preview:1.7.8")
-    debugImplementation("androidx.compose.ui:ui-tooling:1.7.8")
     implementation("androidx.compose.material3:material3:1.3.1")
-    implementation("androidx.compose.material:material-icons-extended:1.7.8")
 }
