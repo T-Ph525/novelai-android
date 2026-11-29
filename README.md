@@ -23,7 +23,7 @@ Use `gradlew.bat` on Windows. A release build is unsigned by default. To sign lo
 
 ## GitHub Actions
 
-Open **Actions → Build and validate Android APKs → Run workflow**. Select the branch to validate. The workflow runs only on manual dispatch. It builds both variants, runs unit-test tasks and lint, and uploads the debug APK. It does not create tags or publish releases.
+Open **Actions → Build and validate Android APKs → Run workflow**. Select the branch to validate. The workflow runs only on manual dispatch. It builds both variants, runs unit-test tasks and lint, and uploads the debug APK and lint reports. It does not create tags or publish releases.
 
 For a distributable APK, use a trusted commit on `master` and select **Sign a release APK from master**. Configure these repository Actions secrets:
 
