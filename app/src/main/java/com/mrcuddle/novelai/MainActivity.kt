@@ -57,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 private const val HOME = "https://novelai.net/stories"
 private const val PREFS = "novelai_local"
@@ -89,10 +92,12 @@ class MainActivity : ComponentActivity() {
             .setIcon(Icon.createWithResource(this, R.drawable.novelai_icon))
             .setIntent(Intent(this, MainActivity::class.java).setAction("com.mrcuddle.novelai.NEW_STORY"))
             .build()
-        try {
-            shortcutManager?.dynamicShortcuts = listOf(resume, fresh)
-        } catch (_: IllegalStateException) {
-            // Shortcut storage can be unavailable while the user profile is locked.
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                shortcutManager?.dynamicShortcuts = listOf(resume, fresh)
+            } catch (_: IllegalStateException) {
+                // Shortcut storage can be unavailable while the user profile is locked.
+            }
         }
         setContent {
             NovelAIApp(this, intent?.action == "com.mrcuddle.novelai.NEW_STORY")
