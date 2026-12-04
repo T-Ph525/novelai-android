@@ -39,3 +39,19 @@ Set the Actions variable `ANDROID_RELEASE_CERT_SHA256` to the intended signing c
 ## Upgrading from older releases
 
 The published v2.0.1 and v2.0.1b APKs were signed with different Android debug certificates. A build signed with a new release key cannot upgrade those installs in place. Before uninstalling the old APK, export or sync any writing and settings held only on your device from inside NovelAI. Then install the new signed APK and sign in again. Uninstalling removes local WebView data. Future updates signed with the same release key can install over that version.
+
+### If the screen is blank after sign-in
+
+Long-press the app icon and choose **Sign-in help**. If a redirect outside NovelAI
+is blocked, the app also opens that help automatically. **Open in browser** opens
+the official NovelAI site; the browser and app have separate sign-in sessions.
+
+If you'd rather retry in the app, **Allow cookies and retry** temporarily permits
+third-party cookies in its WebView for up to five minutes, or until the app
+screen closes. This is optional and does not clear app data. You can turn it off
+sooner from Sign-in help when the dialog is available in that app instance.
+
+To check the fix on an affected phone, use the same account and network to try
+sign-in in Chrome, then in the app with default settings, then with the temporary
+cookie retry. Note the Android and Android System WebView versions and which
+step works. Do not include credentials, full redirect URLs or story content.

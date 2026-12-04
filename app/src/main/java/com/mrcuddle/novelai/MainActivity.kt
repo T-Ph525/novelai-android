@@ -21,6 +21,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -36,6 +37,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -46,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -59,22 +63,26 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val HOME = "https://novelai.net/stories"
 private const val PREFS = "novelai_local"
 private const val LAST_URL = "last_trusted_url"
+private const val SIGN_IN_HELP = "com.mrcuddle.novelai.SIGN_IN_HELP"
+private const val COOKIE_RETRY_TIMEOUT_MS = 5 * 60 * 1000L
 
-private fun trusted(url: String): Boolean {
-    val uri = try {
-        java.net.URI(url)
-    } catch (_: java.net.URISyntaxException) {
-        return false
+private enum class SignInHelp { MANUAL, EXTERNAL_REDIRECT }
+
+// Start a separate browser session at the official site. Never forward an intercepted
+// redirect URL, which might contain credentials or point to an untrusted site.
+private fun openNovelAIInBrowser(context: Context) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(HOME))
+            .addCategory(Intent.CATEGORY_BROWSABLE))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "No browser can open NovelAI.", Toast.LENGTH_SHORT).show()
     }
-    val host = uri.host?.lowercase() ?: return false
-    return uri.scheme == "https" && uri.rawUserInfo == null &&
-        (uri.port == -1 || uri.port == 443) &&
-        (host == "novelai.net" || host.endsWith(".novelai.net"))
 }
 
 class MainActivity : ComponentActivity() {
@@ -92,22 +100,31 @@ class MainActivity : ComponentActivity() {
             .setIcon(Icon.createWithResource(this, R.drawable.novelai_icon))
             .setIntent(Intent(this, MainActivity::class.java).setAction("com.mrcuddle.novelai.NEW_STORY"))
             .build()
+        val signInHelp = ShortcutInfo.Builder(this, "sign-in-help")
+            .setShortLabel("Sign-in help")
+            .setIcon(Icon.createWithResource(this, R.drawable.novelai_icon))
+            .setIntent(Intent(this, MainActivity::class.java).setAction(SIGN_IN_HELP))
+            .build()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
-                shortcutManager?.dynamicShortcuts = listOf(resume, fresh)
+                shortcutManager?.dynamicShortcuts = listOf(resume, fresh, signInHelp)
             } catch (_: IllegalStateException) {
                 // Shortcut storage can be unavailable while the user profile is locked.
             }
         }
         setContent {
-            NovelAIApp(this, intent?.action == "com.mrcuddle.novelai.NEW_STORY")
+            NovelAIApp(
+                context = this,
+                startFresh = intent?.action == "com.mrcuddle.novelai.NEW_STORY",
+                showSignInHelp = intent?.action == SIGN_IN_HELP
+            )
         }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
+private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean, showSignInHelp: Boolean) {
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     var rendererGeneration by remember { mutableStateOf(0) }
     var webView by remember { mutableStateOf<WebView?>(null) }
@@ -116,6 +133,18 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
     var loading by remember { mutableStateOf(true) }
     var pageError by remember { mutableStateOf<String?>(null) }
     var confirmExit by remember { mutableStateOf(false) }
+    var signInHelp by remember {
+        mutableStateOf<SignInHelp?>(if (showSignInHelp) SignInHelp.MANUAL else null)
+    }
+    // Not persisted, not shared with browser, and off by default for every new WebView.
+    var cookieRetryEnabled by remember { mutableStateOf(false) }
+    LaunchedEffect(cookieRetryEnabled) {
+        if (cookieRetryEnabled) {
+            delay(COOKIE_RETRY_TIMEOUT_MS)
+            cookieRetryEnabled = false
+            webView?.let { CookieManager.getInstance().setAcceptThirdPartyCookies(it, false) }
+        }
+    }
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     var pickerInFlight by remember { mutableStateOf(false) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -166,28 +195,37 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                     cacheMode = WebSettings.LOAD_DEFAULT
                                 }
                                 CookieManager.getInstance().setAcceptCookie(true)
-                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+                                CookieManager.getInstance().setAcceptThirdPartyCookies(this, cookieRetryEnabled)
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView,
                                         request: WebResourceRequest
                                     ): Boolean {
-                                        if (trusted(request.url.toString())) return false
-                                        val scheme = request.url.scheme
-                                        if (request.isForMainFrame && request.hasGesture() &&
-                                            scheme in setOf("https", "http", "mailto", "tel")
-                                        ) {
-                                            try {
-                                                ctx.startActivity(
-                                                    Intent(Intent.ACTION_VIEW, request.url)
-                                                        .addCategory(Intent.CATEGORY_BROWSABLE)
-                                                )
-                                            } catch (_: ActivityNotFoundException) {
-                                                Toast.makeText(ctx, "No app can open this link.", Toast.LENGTH_SHORT).show()
+                                        return when (decideNavigation(
+                                            request.url.toString(), request.url.scheme,
+                                            request.isForMainFrame, request.hasGesture()
+                                        )) {
+                                            NavigationAction.ALLOW_IN_WEBVIEW -> false
+                                            NavigationAction.BLOCK -> true
+                                            NavigationAction.SHOW_SIGN_IN_HELP -> {
+                                                if (webView === view) {
+                                                    loading = false
+                                                    signInHelp = SignInHelp.EXTERNAL_REDIRECT
+                                                }
+                                                true
+                                            }
+                                            NavigationAction.OPEN_EXTERNAL -> {
+                                                try {
+                                                    ctx.startActivity(
+                                                        Intent(Intent.ACTION_VIEW, request.url)
+                                                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                                                    )
+                                                } catch (_: ActivityNotFoundException) {
+                                                    Toast.makeText(ctx, "No app can open this link.", Toast.LENGTH_SHORT).show()
+                                                }
+                                                true
                                             }
                                         }
-                                        // Allow HTTPS subframes without opening external apps.
-                                        return request.isForMainFrame || scheme != "https"
                                     }
 
                                     override fun onRenderProcessGone(
@@ -232,6 +270,17 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                         if (webView === view && request.isForMainFrame) {
                                             loading = false
                                             pageError = error.description.toString()
+                                        }
+                                    }
+
+                                    override fun onReceivedHttpError(
+                                        view: WebView,
+                                        request: WebResourceRequest,
+                                        errorResponse: WebResourceResponse
+                                    ) {
+                                        if (webView === view && request.isForMainFrame) {
+                                            loading = false
+                                            pageError = "NovelAI could not load (HTTP ${errorResponse.statusCode})."
                                         }
                                     }
                                 }
@@ -291,8 +340,65 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                             webView?.reload()
                         }
                     }) { Text("Retry") }
+                    TextButton(onClick = { signInHelp = SignInHelp.MANUAL }) { Text("Sign-in help") }
                 }
             }
+        }
+        signInHelp?.let { reason ->
+            AlertDialog(
+                onDismissRequest = { signInHelp = null },
+                title = { Text("NovelAI sign-in help") },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        if (reason == SignInHelp.EXTERNAL_REDIRECT) {
+                            Text("A redirect outside NovelAI was blocked. You can start over on NovelAI’s official site in your browser.")
+                        } else {
+                            Text("If you see a blank screen after sign-in, you can try the browser or allow third-party cookies briefly and retry here.")
+                        }
+                        Text(
+                            "Browser sign-in won’t sign you into this app.",
+                            Modifier.padding(top = 8.dp)
+                        )
+                        if (cookieRetryEnabled) {
+                            Text("Third-party cookies are temporarily allowed in this app.", Modifier.padding(top = 8.dp))
+                            TextButton(onClick = {
+                                cookieRetryEnabled = false
+                                webView?.let { CookieManager.getInstance().setAcceptThirdPartyCookies(it, false) }
+                            }) { Text("Block third-party cookies now") }
+                        } else {
+                            Text(
+                                "Retrying here allows cookies from other sites embedded in this app for up to five minutes. It won’t clear your stories or site data.",
+                                Modifier.padding(top = 8.dp)
+                            )
+                            Button(onClick = {
+                                cookieRetryEnabled = true
+                                signInHelp = null
+                                loading = true
+                                pageError = null
+                                resumeUrl = HOME
+                                if (rendererRestartRequired) {
+                                    rendererRestartRequired = false
+                                    rendererRetryUsed = false
+                                } else {
+                                    webView?.let {
+                                        CookieManager.getInstance().setAcceptThirdPartyCookies(it, true)
+                                        it.loadUrl(HOME)
+                                    }
+                                }
+                            }, modifier = Modifier.padding(top = 8.dp)) { Text("Allow cookies and retry") }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        signInHelp = null
+                        openNovelAIInBrowser(context)
+                    }) { Text("Open in browser") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { signInHelp = null }) { Text("Close") }
+                }
+            )
         }
         if (confirmExit) {
             AlertDialog(
