@@ -6,6 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
+import android.webkit.ConsoleMessage
+import android.webkit.WebResourceResponse
+import android.view.KeyEvent
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import android.graphics.Bitmap
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -51,6 +57,12 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 
+private const val DIAG = "NovelAIWebView"
+
+// Never log URLs, console text, headers, cookies, or page content.
+private fun originCategory(url: String): String =
+    if (trusted(url)) "novelai" else "external"
+
 private const val HOME = "https://novelai.net/stories"
 private const val PREFS = "novelai_local"
 private const val LAST_URL = "last_trusted_url"
@@ -62,6 +74,16 @@ private fun trusted(url: String): Boolean {
 }
 
 class MainActivity : ComponentActivity() {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_F5 || (keyCode == KeyEvent.KEYCODE_R && event.isCtrlPressed)) {
+            reloadAction?.invoke()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private var reloadAction: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -77,13 +99,13 @@ class MainActivity : ComponentActivity() {
             .setIntent(Intent(this, MainActivity::class.java).setAction("com.mrcuddle.novelai.NEW_STORY"))
             .build()
         shortcutManager?.dynamicShortcuts = listOf(resume, fresh)
-        setContent { NovelAIApp(intent?.action == "com.mrcuddle.novelai.NEW_STORY") }
+        setContent { NovelAIApp(intent?.action == "com.mrcuddle.novelai.NEW_STORY") { reloadAction = it } }
     }
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun NovelAIApp(startFresh: Boolean) {
+private fun NovelAIApp(startFresh: Boolean, registerReload: (() -> Unit) -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     val isPreview = LocalInspectionMode.current
@@ -91,6 +113,34 @@ private fun NovelAIApp(startFresh: Boolean) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var pageError by remember { mutableStateOf<String?>(null) }
+    var slowPage by remember { mutableStateOf(false) }
+    var pageGeneration by remember { mutableStateOf(0) }
+    androidx.compose.runtime.DisposableEffect(webView) {
+        registerReload { webView?.reload() }
+        onDispose { registerReload {} }
+    }
+    LaunchedEffect(loading, pageGeneration, webView) {
+        slowPage = false
+        if (loading) {
+            delay(20000)
+            slowPage = true
+            Log.w(DIAG, "Page load still pending after 20 seconds")
+        } else {
+            val current = webView ?: return@LaunchedEffect
+            delay(5000)
+            if (webView === current && pageError == null) {
+                // Return only a boolean; never extract or log document contents.
+                current.evaluateJavascript(
+                    "(function(){var b=document.body;return !!b && !b.innerText.trim() && !b.querySelector('canvas,svg,img,video,iframe,input,textarea,button');})()"
+                ) { result ->
+                    if (webView === current && !loading && pageError == null && result == "true") {
+                        slowPage = true
+                        Log.w(DIAG, "Possible empty document after page load")
+                    }
+                }
+            }
+        }
+    }
     var confirmExit by remember { mutableStateOf(false) }
     var fileCallback by remember { mutableStateOf<ValueCallback<Array<Uri>>?>(null) }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -134,6 +184,7 @@ private fun NovelAIApp(startFresh: Boolean) {
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                                 webViewClient = object : WebViewClient() {
                                     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                                        Log.d(DIAG, "Navigation target=${originCategory(request.url.toString())} mainFrame=${request.isForMainFrame} gesture=${request.hasGesture()}")
                                         if (trusted(request.url.toString())) return false
                                         val scheme = request.url.scheme
                                         if (scheme in listOf("https", "http", "mailto", "tel")) {
@@ -144,6 +195,7 @@ private fun NovelAIApp(startFresh: Boolean) {
                                         return true
                                     }
                                     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                                        Log.w(DIAG, "Renderer gone crashed=${detail.didCrash()}")
                                         // Renderer is unusable. Compose releases it and creates a fresh WebView.
                                         if (webView === view) webView = null
                                         pageError = null
@@ -152,15 +204,26 @@ private fun NovelAIApp(startFresh: Boolean) {
                                         return true
                                     }
                                     override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+                                        Log.d(DIAG, "Page started target=${originCategory(url)}")
+                                        pageGeneration++
                                         loading = true
                                         pageError = null
                                     }
                                     override fun onPageFinished(view: WebView, url: String) {
+                                        Log.d(DIAG, "Page finished target=${originCategory(url)}")
                                         loading = false
                                         if (trusted(url)) prefs.edit().putString(LAST_URL, url).apply()
                                         CookieManager.getInstance().flush()
                                     }
+                                    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, errorResponse: WebResourceResponse) {
+                                        Log.w(DIAG, "HTTP status=${errorResponse.statusCode} mainFrame=${request.isForMainFrame} target=${originCategory(request.url.toString())}")
+                                        if (request.isForMainFrame && webView === view) {
+                                            loading = false
+                                            pageError = "Page returned HTTP ${errorResponse.statusCode}"
+                                        }
+                                    }
                                     override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                                        Log.w(DIAG, "Web resource error code=${error.errorCode} mainFrame=${request.isForMainFrame}")
                                         if (request.isForMainFrame) {
                                             loading = false
                                             pageError = error.description?.toString() ?: "Page could not load"
@@ -168,6 +231,13 @@ private fun NovelAIApp(startFresh: Boolean) {
                                     }
                                 }
                                 webChromeClient = object : WebChromeClient() {
+                                    override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                                        if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR ||
+                                            message.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
+                                            Log.w(DIAG, "JavaScript console level=${message.messageLevel()} line=${message.lineNumber()}")
+                                        }
+                                        return true
+                                    }
                                     override fun onShowFileChooser(
                                         webView: WebView?,
                                         filePathCallback: ValueCallback<Array<Uri>>?,
@@ -211,6 +281,12 @@ private fun NovelAIApp(startFresh: Boolean) {
                     )
                     }
                     if (loading) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    if (slowPage && pageError == null) {
+                        Button(
+                            modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                            onClick = { slowPage = false; webView?.reload() }
+                        ) { Text("Reload page") }
+                    }
                     pageError?.let { error ->
                         Column(
                             Modifier.align(Alignment.Center).padding(20.dp),
@@ -235,7 +311,10 @@ private fun NovelAIApp(startFresh: Boolean) {
                         (context as? ComponentActivity)?.finish()
                     }) { Text("Exit") }
                 },
-                dismissButton = { TextButton(onClick = { confirmExit = false }) { Text("Stay") } }
+                dismissButton = {
+                    TextButton(onClick = { confirmExit = false; webView?.reload() }) { Text("Reload") }
+                    TextButton(onClick = { confirmExit = false }) { Text("Stay") }
+                }
             )
         }
     }
