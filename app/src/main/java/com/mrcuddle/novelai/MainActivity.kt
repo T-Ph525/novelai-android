@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
@@ -59,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
@@ -89,7 +91,11 @@ private fun consoleErrorCategory(message: String): String = when {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 35) {
+            enableEdgeToEdge()
+        } else {
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+        }
         val shortcutManager = getSystemService(ShortcutManager::class.java)
         val resume = ShortcutInfo.Builder(this, "resume")
             .setShortLabel("Resume writing")
@@ -164,14 +170,29 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
     }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
-        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        val windowInsets = if (Build.VERSION.SDK_INT >= 35) {
+            Modifier.safeDrawingPadding().imePadding()
+        } else {
+            Modifier
+        }
+        Box(Modifier.fillMaxSize().then(windowInsets)) {
             key(rendererGeneration) {
                 if (!rendererRestartRequired) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize(),
                         factory = { ctx ->
                             WebView(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    ViewGroup.LayoutParams.MATCH_PARENT
+                                )
                                 webView = this
+                                addOnLayoutChangeListener { _, left, top, right, bottom,
+                                    oldLeft, oldTop, oldRight, oldBottom ->
+                                    if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+                                        logNativeBounds(this)
+                                    }
+                                }
                                 with(settings) {
                                     javaScriptEnabled = true
                                     domStorageEnabled = true
@@ -193,6 +214,16 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                 CookieManager.getInstance().setAcceptCookie(true)
                                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                                 webViewClient = object : WebViewClient() {
+                                    private fun measurePage(view: WebView, url: String) {
+                                        view.postDelayed({
+                                            if (webView === view && view.url == url) {
+                                                logViewport(view) {
+                                                    webView === view && view.url == url
+                                                }
+                                            }
+                                        }, 750)
+                                    }
+
                                     override fun shouldOverrideUrlLoading(
                                         view: WebView,
                                         request: WebResourceRequest
@@ -259,7 +290,7 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                                 override fun onComplete(requestId: Long) {
                                                     if (webView === view && loadGeneration == generation) {
                                                         loading = false
-                                                        logViewport(view)
+                                                        measurePage(view, url)
                                                     }
                                                 }
                                             })
@@ -276,7 +307,7 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                         if (webView === view && !loading && pageError == null && trusted(url)) {
                                             resumeUrl = url
                                             prefs.edit().putString(LAST_URL, url).apply()
-                                            logViewport(view)
+                                            measurePage(view, url)
                                         }
                                     }
 
@@ -407,31 +438,50 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
     }
 }
 
-// Only report numeric viewport geometry, never page contents or URLs.
-private fun logViewport(view: WebView) {
+// Native bounds and CSS viewport geometry contain no page content or URLs.
+private fun logNativeBounds(view: WebView) {
+    val position = IntArray(2)
+    view.getLocationInWindow(position)
+    val visible = Rect()
+    val visibleInRoot = view.getGlobalVisibleRect(visible)
+    val metrics = view.resources.displayMetrics
+    Log.d(WEBVIEW_LOG, "Native WebView: size=${view.width}x${view.height}px, " +
+        "windowPosition=${position[0]},${position[1]}, root=${view.rootView.width}x${view.rootView.height}, " +
+        "visible=${if (visibleInRoot) visible.toShortString() else "none"}, " +
+        "density=${metrics.density}, fontScale=${view.resources.configuration.fontScale}, " +
+        "textZoom=${view.settings.textZoom}")
+}
+
+private fun logViewport(view: WebView, isCurrent: () -> Boolean) {
+    logNativeBounds(view)
     val width = view.width
     val height = view.height
     view.evaluateJavascript(
         """(function() {
             var viewport = window.visualViewport;
+            var root = document.documentElement;
             return [window.innerWidth, window.innerHeight,
                 viewport ? viewport.width : window.innerWidth,
                 viewport ? viewport.height : window.innerHeight,
                 viewport ? viewport.scale : 1,
                 viewport ? viewport.offsetLeft : 0,
                 viewport ? viewport.offsetTop : 0,
-                window.scrollX, window.scrollY, window.devicePixelRatio];
+                window.scrollX, window.scrollY, window.devicePixelRatio,
+                root ? root.scrollWidth : 0, root ? root.scrollHeight : 0];
         })()""".trimIndent()
     ) { result ->
+        if (!isCurrent()) return@evaluateJavascript
         try {
             val metrics = JSONArray(result)
-            if (metrics.length() != 10) return@evaluateJavascript
+            if (metrics.length() != 12) return@evaluateJavascript
             val numbers = (0 until metrics.length()).map { metrics.optDouble(it) }
             if (numbers.any { !it.isFinite() }) return@evaluateJavascript
+            val scale = numbers[4]
             Log.d(WEBVIEW_LOG, "Viewport: native=${width}x${height}px, " +
                 "layout=${numbers[0]}x${numbers[1]}, visual=${numbers[2]}x${numbers[3]}, " +
-                "scale=${numbers[4]}, offset=${numbers[5]},${numbers[6]}, " +
-                "scroll=${numbers[7]},${numbers[8]}, dpr=${numbers[9]}")
+                "scale=$scale, offset=${numbers[5]},${numbers[6]}, " +
+                "scroll=${numbers[7]},${numbers[8]}, dpr=${numbers[9]}, " +
+                "document=${numbers[10]}x${numbers[11]}")
         } catch (_: JSONException) {
             Log.d(WEBVIEW_LOG, "Viewport metrics unavailable")
         }

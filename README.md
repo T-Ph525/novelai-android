@@ -12,7 +12,7 @@ An unofficial Android client for [NovelAI](https://novelai.net/), based on the o
 
 ## Troubleshooting
 
-The WebView uses the website viewport and fits wider pages to the screen. Pinch to zoom is available without on-screen zoom buttons. Diagnostic log entries include numeric viewport dimensions, scale and scroll offsets to help investigate clipped or magnified pages.
+The WebView uses the website viewport and fits wider pages to the screen. Pinch to zoom is available without on-screen zoom buttons. On Android 14 and earlier, the WebView fills the available window and Android handles system bars and keyboard resizing. Android 15 and later use explicit window insets. Diagnostic logs record native WebView dimensions, window position, visible rectangle, density, and numeric CSS viewport dimensions, scale and scroll offsets.
 
 
 If the authenticated page stays blank, use Android Back to reach the exit dialog and choose **Reload page**, or use the **Open NovelAI home** launcher shortcut. These actions preserve stored cookies and website data. Keep Android System WebView up to date.
