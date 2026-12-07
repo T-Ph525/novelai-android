@@ -65,6 +65,8 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONException
 
 private const val HOME = "https://novelai.net/stories"
 private const val PREFS = "novelai_local"
@@ -173,6 +175,11 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                 with(settings) {
                                     javaScriptEnabled = true
                                     domStorageEnabled = true
+                                    useWideViewPort = true
+                                    loadWithOverviewMode = true
+                                    setSupportZoom(true)
+                                    builtInZoomControls = true
+                                    displayZoomControls = false
                                     loadsImagesAutomatically = true
                                     javaScriptCanOpenWindowsAutomatically = false
                                     setSupportMultipleWindows(false)
@@ -252,9 +259,16 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                                 override fun onComplete(requestId: Long) {
                                                     if (webView === view && loadGeneration == generation) {
                                                         loading = false
+                                                        logViewport(view)
                                                     }
                                                 }
                                             })
+                                        }
+                                    }
+
+                                    override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+                                        if (webView === view) {
+                                            Log.d(WEBVIEW_LOG, "WebView scale: $oldScale -> $newScale")
                                         }
                                     }
 
@@ -262,6 +276,7 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
                                         if (webView === view && !loading && pageError == null && trusted(url)) {
                                             resumeUrl = url
                                             prefs.edit().putString(LAST_URL, url).apply()
+                                            logViewport(view)
                                         }
                                     }
 
@@ -388,6 +403,37 @@ private fun NovelAIApp(context: ComponentActivity, startFresh: Boolean) {
             webView?.goBack()
         } else {
             confirmExit = true
+        }
+    }
+}
+
+// Only report numeric viewport geometry, never page contents or URLs.
+private fun logViewport(view: WebView) {
+    val width = view.width
+    val height = view.height
+    view.evaluateJavascript(
+        """(function() {
+            var viewport = window.visualViewport;
+            return [window.innerWidth, window.innerHeight,
+                viewport ? viewport.width : window.innerWidth,
+                viewport ? viewport.height : window.innerHeight,
+                viewport ? viewport.scale : 1,
+                viewport ? viewport.offsetLeft : 0,
+                viewport ? viewport.offsetTop : 0,
+                window.scrollX, window.scrollY, window.devicePixelRatio];
+        })()""".trimIndent()
+    ) { result ->
+        try {
+            val metrics = JSONArray(result)
+            if (metrics.length() != 10) return@evaluateJavascript
+            val numbers = (0 until metrics.length()).map { metrics.optDouble(it) }
+            if (numbers.any { !it.isFinite() }) return@evaluateJavascript
+            Log.d(WEBVIEW_LOG, "Viewport: native=${width}x${height}px, " +
+                "layout=${numbers[0]}x${numbers[1]}, visual=${numbers[2]}x${numbers[3]}, " +
+                "scale=${numbers[4]}, offset=${numbers[5]},${numbers[6]}, " +
+                "scroll=${numbers[7]},${numbers[8]}, dpr=${numbers[9]}")
+        } catch (_: JSONException) {
+            Log.d(WEBVIEW_LOG, "Viewport metrics unavailable")
         }
     }
 }

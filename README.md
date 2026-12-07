@@ -12,6 +12,9 @@ An unofficial Android client for [NovelAI](https://novelai.net/), based on the o
 
 ## Troubleshooting
 
+The WebView uses the website viewport and fits wider pages to the screen. Pinch to zoom is available without on-screen zoom buttons. Diagnostic log entries include numeric viewport dimensions, scale and scroll offsets to help investigate clipped or magnified pages.
+
+
 If the authenticated page stays blank, use Android Back to reach the exit dialog and choose **Reload page**, or use the **Open NovelAI home** launcher shortcut. These actions preserve stored cookies and website data. Keep Android System WebView up to date.
 
 For a bug report, collect logcat entries tagged `NovelAIWebView`. The app records the renderer exit status, numeric network and HTTP errors, and JavaScript error categories. It does not record raw console messages, URLs, account credentials or story content.
