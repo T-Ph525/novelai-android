@@ -1,7 +1,6 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
-    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 val releaseKeystore = providers.environmentVariable("ANDROID_RELEASE_KEYSTORE_FILE")
@@ -22,17 +21,13 @@ android {
         applicationId = "com.mrcuddle.novelai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.0.5"
+        versionCode = 7
+        versionName = "2.1.0"
     }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    buildFeatures {
-        compose = true
     }
 
     signingConfigs {
@@ -68,10 +63,5 @@ kotlin {
 dependencies {
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.activity:activity-compose:1.10.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-
-    implementation("androidx.compose.foundation:foundation-layout:1.7.8")
-    implementation("androidx.compose.ui:ui:1.7.8")
-    implementation("androidx.compose.material3:material3:1.3.1")
+    implementation("androidx.activity:activity:1.10.1")
 }
