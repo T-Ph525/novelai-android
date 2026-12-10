@@ -1,6 +1,8 @@
 package com.mrcuddle.novelai
 
-import android.app.Activity
+import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -22,7 +24,7 @@ import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-class RegexActivity : Activity() {
+class RegexActivity : ComponentActivity() {
     // A single worker, no queue: a pathological pattern cannot spawn unbounded workers.
     companion object {
         private val worker = ThreadPoolExecutor(0, 1, 30, TimeUnit.SECONDS, SynchronousQueue<Runnable>())
@@ -61,6 +63,7 @@ class RegexActivity : Activity() {
         fun check(text: String) = CheckBox(this).apply { this.text = text; panel.addView(this) }
         fun button(text: String) = Button(this).apply { this.text = text; panel.addView(this) }
 
+        label("Regex find & replace")
         label("Enter or paste text, then preview the replacement. No story text is uploaded.")
         val source = field("Text to process", true)
         source.setText(selected)
@@ -157,9 +160,15 @@ class RegexActivity : Activity() {
         }
         copy.setOnClickListener {
             val text = result?.text ?: return@setOnClickListener
-            getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Regex result", text))
+            getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Regex result", text))
             status.text = "Result copied"
         }
-        setContentView(ScrollView(this).apply { addView(panel) })
+        val scroll = ScrollView(this).apply { addView(panel) }
+        ViewCompat.setOnApplyWindowInsetsListener(scroll) { view, insets ->
+            val padding = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            view.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+            insets
+        }
+        setContentView(scroll)
     }
 }
