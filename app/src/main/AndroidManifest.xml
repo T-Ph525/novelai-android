@@ -9,6 +9,17 @@
         android:hardwareAccelerated="true"
         android:allowBackup="false">
         <activity
+            android:name=".RegexActivity"
+            android:label="Regex find &amp; replace"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:screenOrientation="unspecified"
