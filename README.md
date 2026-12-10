@@ -10,6 +10,15 @@ An unofficial Android client for [NovelAI](https://novelai.net/), based on the o
 - Android Back moves through WebView history and opens a menu with reload, home, browser, and exit options at the start of the history. Supported external links that you tap open in another app.
 - Use the system file picker for website uploads. DownloadManager handles direct HTTPS downloads and saves them to Downloads on Android 10 or later, or to the app's external files on Android 8 and 9. Browser-generated blob downloads and downloads requiring WebView cookies are unsupported.
 
+## Regex find & replace
+
+- Select text in the NovelAI editor, open Android's text selection menu (including its overflow), and choose **Regex find & replace** if available.
+- Enter a regex and replacement (leave it empty to delete matches), choose optional case-insensitive, multiline or dot-all flags, and preview the replacement.
+- Choose **Replace selected text** when the editor exposes an editable selection through Android's text processing API. Otherwise use **Copy result**, return to the editor and paste manually.
+- The existing app menu (Android Back at the beginning of WebView history) also opens a standalone regex tool for pasted text.
+- Uses Kotlin/Java regex syntax, including capture references such as `$1`. Processing is local; no story content is uploaded or logged. Input and output are limited to 100,000 characters. Complex expressions can exceed the preview time limit; use simpler expressions if that occurs.
+- Direct replacement depends on the website editor and Android WebView exposing editable text processing; always review the result and preserve a backup of important writing.
+
 ## Troubleshooting
 
 The WebView uses NovelAI’s mobile viewport and supports pinch to zoom.

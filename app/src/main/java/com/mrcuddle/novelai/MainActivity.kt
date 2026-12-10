@@ -272,7 +272,7 @@ class MainActivity : ComponentActivity() {
     private fun showPageMenu() {
         if (isFinishing || isDestroyed) return
         menu?.dismiss()
-        val options = arrayOf("Reload page", "Open NovelAI home", "Open in browser", "Exit")
+        val options = arrayOf("Reload page", "Open NovelAI home", "Open in browser", "Regex find & replace", "Exit")
         menu = AlertDialog.Builder(this)
             .setTitle(lastLoadError ?: "NovelAI")
             .setItems(options) { _, which ->
@@ -280,7 +280,8 @@ class MainActivity : ComponentActivity() {
                     0 -> webView?.reload() ?: createWebView().loadUrl(lastPage())
                     1 -> (webView ?: createWebView()).loadUrl(HOME)
                     2 -> openExternal(Uri.parse(webView?.url?.takeIf(::trusted) ?: HOME))
-                    3 -> finish()
+                    3 -> startActivity(Intent(this, RegexActivity::class.java))
+                    4 -> finish()
                 }
             }
             .setNegativeButton("Stay", null)
